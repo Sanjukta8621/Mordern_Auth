@@ -1,11 +1,13 @@
 import { token } from "morgan"
 import userModel from "../Model/user.model.js"
-import bcrypt from "bcryptjs"
+import crypto, { createHash } from "crypto";
+import bcrypt from "bcryptjs";
 import jwt, { decode } from "jsonwebtoken"
 import config from "../config/config.js"
 import sessionModel from "../Model/session.model.js"
 
 
+/////////////////// register //////////////////////////////
 export async function register(req,res) {
 
     const {username,email,password}= req.body
@@ -30,21 +32,28 @@ export async function register(req,res) {
         email,
         password:hashedPw
     })
-    
-    const refreshToken = jwt.sign(
+
+//Refresh token generation    
+const refreshToken = jwt.sign(
         {id: user._id},
         config.JWT_SECRET ,
         {expiresIn : "7d"})
 
-    const refreshTokenHash = await bcrypt.hash(refreshToken,10)
+//refresh token hashing
+const refreshTokenHash = crypto
+    .createHash("sha256")
+    .update(refreshToken)
+    .digest("hex");
 
-    const session = await sessionModel.create({
+//session creation with refresh token    
+const session = await sessionModel.create({
         user: user._id,
         refreshTokenHash,
         ip: req.ip,
         userAgent: req.headers["user-agent"]
     })
 
+//access token     
     const accessToken = jwt.sign(
         {
             id: user._id,
@@ -54,10 +63,7 @@ export async function register(req,res) {
         {expiresIn : "15m"})
 
 
-
-
-
-
+//sending refresh token inside cookie
     res.cookie("refreshToken",refreshToken, {
         httpOnly: true,
         secure: true,
@@ -71,12 +77,90 @@ export async function register(req,res) {
             username : user.username,
             email : user.email
         },
-        accessToken
+        accessToken   //passing access token through response
     })
 
 }
 
 
+
+////////////////////// Log in //////////////////////////////
+export async function logIn(req,res) {
+
+    const {email,password} = req.body
+
+    const user = await userModel.findOne({email})
+
+    if (!user) {
+        return res.status(404).json({
+            message: "User not found by this email!"
+        })
+    }
+
+    
+const isValidPw = await bcrypt.compare(
+    password,
+    user.password
+);
+
+    if(!isValidPw) {
+        return res.status(403).json({
+            message: " Invalid password entered!"
+        })
+    }
+
+    //Refresh token generation    
+const refreshToken = jwt.sign(
+        {id: user._id},
+        config.JWT_SECRET ,
+        {expiresIn : "7d"})
+
+//refresh token hashing
+const refreshTokenHash = crypto
+    .createHash("sha256")
+    .update(refreshToken)
+    .digest("hex");
+
+//session creation with refresh token    
+const session = await sessionModel.create({
+        user: user._id,
+        refreshTokenHash,
+        ip: req.ip,
+        userAgent: req.headers["user-agent"]
+    })
+
+//access token     
+    const accessToken = jwt.sign(
+        {
+            id: user._id,
+            sessionId: session._id
+        },
+        config.JWT_SECRET ,
+        {expiresIn : "15m"})
+
+
+//sending refresh token inside cookie
+    res.cookie("refreshToken",refreshToken, {
+        httpOnly: true,
+        secure: true,
+        sameSite: "strict",
+        maxAge: 7 * 24 * 60 * 60 * 1000
+    })    
+
+    res.status(200).json({
+        message: "User logged in successfully!",
+        user : {
+            username : user.username,
+            email : user.email
+        },
+        accessToken   //passing access token through response
+    })
+
+}
+
+
+
+////////////////////// GetMe Logic /////////////////////////
 export async function getMe(req,res) {
 
     const token = req.headers.authorization?.split(" ") [1];
@@ -96,13 +180,15 @@ export async function getMe(req,res) {
     return res.status(200).json({
             message: "token found!", 
             user : {
-            username : user.username        }
+            username : user.username }
         })
     }
 
 }
 
 
+
+/////////////////// Refresh Token //////////////////////(token rotation)
 export async function refreshToken(req, res) {
     try {
         const refreshToken = req.cookies.refreshToken;
@@ -118,7 +204,11 @@ export async function refreshToken(req, res) {
             config.JWT_SECRET
         );
 
-        const refreshTokenHash = await bcrypt.hash(refreshToken, 10)
+        const refreshTokenHash = crypto
+            .createHash("sha256")
+            .update(refreshToken)
+            .digest("hex");
+
 
         const session = await sessionModel.findOne({
         refreshTokenHash,
@@ -152,7 +242,10 @@ export async function refreshToken(req, res) {
             { expiresIn: "7d" }
         );
 
-        const newRefreshTokenHash = await bcrypt.hash(newRefreshToken, 10) 
+    const newRefreshTokenHash = crypto
+    .createHash("sha256")
+    .update(newRefreshToken)
+    .digest("hex");
 
         session.refreshTokenHash = newRefreshTokenHash
         await session.save();
@@ -177,6 +270,7 @@ export async function refreshToken(req, res) {
 }
 
 
+///////////////////// Log out ////////////////////////
 export async function logOut(req,res) {
 
     const refreshToken = req.cookies.refreshToken
@@ -187,7 +281,11 @@ export async function logOut(req,res) {
         })
     }
 
-    const refreshTokenHash = await bcrypt.hash(refreshToken, 10)
+    const refreshTokenHash = crypto
+            .createHash("sha256")
+            .update(refreshToken)
+            .digest("hex");
+
 
     const session = await sessionModel.findOne({
         refreshTokenHash,
@@ -200,10 +298,47 @@ export async function logOut(req,res) {
         })
     }
 
-    session.revoked = true,
-    await session.save()
+    session.revoked = true
+    await session.save();
 
-    res.clearCookie("refrehToken")
+    res.cookie("refreshToken", refreshToken, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "strict",
+    maxAge: 7 * 24 * 60 * 60 * 1000
+})
+    res.status(201).json({
+        message: " Logout successful!"
+    })
+
+}
+
+
+///////////////////// log out all /////////////////////
+export async function logOutAll(req,res) {
+        
+    const refreshToken = req.cookies.refreshToken
+
+    if(!refreshToken) {
+        return res.status(404).json({
+            message: "No refresh Token"
+        })
+    }
+
+    const decoded = jwt.verify(refreshToken , config.JWT_SECRET)
+
+    await sessionModel.updateMany({
+        user : decoded.id,
+        revoked : false
+    }, {revoked: true})
+
+
+     res.cookie("refreshToken", refreshToken, {
+        httpOnly: true,
+        secure: true,
+        sameSite: "strict",
+        maxAge: 7 * 24 * 60 * 60 * 1000
+    })
 
     res.status(201).json({
         message: " Logout successful!"

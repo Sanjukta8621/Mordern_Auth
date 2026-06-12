@@ -7,7 +7,10 @@ const authRouter = Router();
 
 
 //register endpoint
-authRouter.post("/register", authControllers.register);
+authRouter.post("/logIn", authControllers.logIn);
+
+//login
+authRouter.get("/logOut", authControllers.logOut)
 
 //get me endpoint
 authRouter.get("/getMe", authControllers.getMe)
@@ -17,5 +20,9 @@ authRouter.post("/refresh-token", authControllers.refreshToken)
 
 //logOut 
 authRouter.get("/logOut", authControllers.logOut)
+
+//logout-all
+authRouter.get("/logOut-all", authControllers.logOutAll)
+
 
 export default authRouter;

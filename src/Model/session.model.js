@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-const sessionModel= new mongoose.Schema({
+const sessionSchema= new mongoose.Schema({
 
     user: {
         type: mongoose.Schema.Types.ObjectId,
@@ -30,7 +30,7 @@ const sessionModel= new mongoose.Schema({
 {timestamps: true})
 
 
-
+const sessionModel = mongoose.model("sessions", sessionSchema)
 
 
 
