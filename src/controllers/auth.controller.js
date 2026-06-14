@@ -1,11 +1,13 @@
 import { token } from "morgan"
 import userModel from "../Model/user.model.js"
-import crypto, { createHash } from "crypto";
+import crypto, { createHash, verify } from "crypto";
 import bcrypt from "bcryptjs";
 import jwt, { decode } from "jsonwebtoken"
 import config from "../config/config.js"
 import sessionModel from "../Model/session.model.js"
-
+import { sendEmail } from "../services/email.services.js "
+import { getOtpHtml, generateOtp } from "../utils/utils.js";
+import otpModel from "../Model/otp.model.js";
 
 /////////////////// register //////////////////////////////
 export async function register(req,res) {
@@ -33,51 +35,19 @@ export async function register(req,res) {
         password:hashedPw
     })
 
-//Refresh token generation    
-const refreshToken = jwt.sign(
-        {id: user._id},
-        config.JWT_SECRET ,
-        {expiresIn : "7d"})
+    const otp = generateOtp()
+    const html = getOtpHtml()
+    const otpHash = crypto.createHash("sha256").update(password).digest("hex")
 
-//refresh token hashing
-const refreshTokenHash = crypto
-    .createHash("sha256")
-    .update(refreshToken)
-    .digest("hex");
-
-//session creation with refresh token    
-const session = await sessionModel.create({
-        user: user._id,
-        refreshTokenHash,
-        ip: req.ip,
-        userAgent: req.headers["user-agent"]
-    })
-
-//access token     
-    const accessToken = jwt.sign(
-        {
-            id: user._id,
-            sessionId: session._id
-        },
-        config.JWT_SECRET ,
-        {expiresIn : "15m"})
-
-
-//sending refresh token inside cookie
-    res.cookie("refreshToken",refreshToken, {
-        httpOnly: true,
-        secure: true,
-        sameSite: "strict",
-        maxAge: 7 * 24 * 60 * 60 * 1000
-    })    
+    await sendEmail(email,"OTP verification", `Your OTP code is ${otp}`, html)
 
     res.status(201).json({
         message: "User created successfully",
         user : {
             username : user.username,
-            email : user.email
-        },
-        accessToken   //passing access token through response
+            email : user.email,
+            verified: user.verfied
+        }
     })
 
 }
@@ -97,7 +67,12 @@ export async function logIn(req,res) {
         })
     }
 
-    
+    if(!user.verified) {
+         return res.status(404).json({
+            message: "User not verified!"
+        })
+    }
+
 const isValidPw = await bcrypt.compare(
     password,
     user.password
@@ -158,6 +133,40 @@ const session = await sessionModel.create({
 
 }
 
+
+export async function verifyEmail(req, res) {
+    const { otp, email } = req.body
+
+    const otpHash = crypto.createHash("sha256").update(otp).digest("hex");
+
+    const otpDoc = await otpModel.findOne({
+        email,
+        otpHash
+    })
+
+    if (!otpDoc) {
+        return res.status(400).json({
+            message: "Invalid OTP"
+        })
+    }
+
+    const user = await userModel.findByIdAndUpdate(otpDoc.user, {
+        verified: true
+    })
+
+    await otpModel.deleteMany({
+        user: otpDoc.user
+    })
+
+    return res.status(200).json({
+        message: "Email verified successfully",
+        user: {
+            username: user.username,
+            email: user.email,
+            verified: user.verified
+        }
+    })
+}
 
 
 ////////////////////// GetMe Logic /////////////////////////
@@ -345,3 +354,6 @@ export async function logOutAll(req,res) {
     })
 
 }
+
+
+

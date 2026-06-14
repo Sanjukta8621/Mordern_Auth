@@ -7,7 +7,7 @@ const authRouter = Router();
 
 
 //register endpoint
-authRouter.post("/logIn", authControllers.logIn);
+authRouter.post("/register", authControllers.register);
 
 //login
 authRouter.get("/logOut", authControllers.logOut)
